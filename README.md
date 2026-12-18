@@ -1,6 +1,6 @@
 ## Multimodal Intake: Images & Voice → Safe Text Output
 
-CLIP image search with a documented similarity threshold, vision captioning with safety guardrails, local Whisper transcription with structured JSON extraction, a unified single-input router Gradio app, and a before/after evaluation table with a stakeholder memo.
+This project contains: CLIP image search with a documented similarity threshold, vision captioning with safety guardrails, local Whisper transcription with structured JSON extraction, a unified single-input router Gradio app, and a before/after evaluation table with a stakeholder memo.
 
 This application accepts **either an image or an audio file** and produces meaningful,
 safe text output. Images are captioned; audio is transcribed and key fields are
