@@ -3,7 +3,6 @@ venv/
 .env
 __pycache__/
 *.pyc
-.freebuff/
 .vscode/
 *.log
 image_index.pkl
