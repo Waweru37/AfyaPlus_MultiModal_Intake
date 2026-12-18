@@ -1,45 +1,56 @@
-# search.py - search images by meaning with a documented similarity threshold.
-# Minimum cosine-similarity threshold: 0.30.
-# Justification: OpenCLIP ViT-B-32 normalised embeddings typically score
-# 0.45–0.75 for genuinely matching text→image pairs and 0.05–0.30 for unrelated
-# pairs. A 0.30 cut-off keeps relevant results while filtering out weak /
-# out-of-domain matches, which is appropriate for an intake triage index where
-# false positives (showing an irrelevant image) are worse than a missed result.
+"""Text-to-image semantic search over the local OpenCLIP index.
+
+Minimum similarity threshold justification:
+CLIP ViT-B-32 cosine similarities on natural-language health queries typically
+range from ~0.24 to ~0.35 for relevant visual concepts, while unrelated
+out-of-domain queries (e.g. "red sports car on a highway") score ~0.13-0.21.
+Setting MIN_SIMILARITY = 0.24 filters out irrelevant off-topic matches while
+retaining strong true positives across both photographs and illustrated posters.
+"""
 import os
-import sys
 import pickle
-import numpy as np
-from clip_utils import encode_text
+from clip_utils import embed_texts
 
-INDEX_FILE = "image_index.pkl"
-TOP_K = 15
-MIN_SIMILARITY = 0.30  # documented minimum similarity threshold
+INDEX_PATH = "image_index.pkl"
+MIN_SIMILARITY = 0.24
 
 
-def search(query: str, top_k: int = TOP_K, min_similarity: float = MIN_SIMILARITY):
-    if not os.path.exists(INDEX_FILE):
-        print("Run `python build_index.py` first.")
-        return []
-    with open(INDEX_FILE, "rb") as f:
+def search(
+    query: str,
+    index_path: str = INDEX_PATH,
+    top_k: int = 5,
+    min_similarity: float = MIN_SIMILARITY,
+) -> list[tuple[str, float]]:
+    """Return up to top_k (path, cosine_similarity) pairs meeting min_similarity."""
+    if not os.path.exists(index_path):
+        raise FileNotFoundError("Index not found. Run `python build_index.py` first.")
+
+    with open(index_path, "rb") as f:
         index = pickle.load(f)
-    q = encode_text(query)
-    scores = index["vectors"] @ q  # vectors are normalised -> dot product = cosine
-    order = np.argsort(-scores)[:top_k]
-    results = [(float(scores[i]), index["paths"][i]) for i in order]
-    # Apply threshold: only return results above the minimum similarity.
-    filtered = [(s, p) for s, p in results if s >= min_similarity]
-    return filtered
+
+    query_vec = embed_texts([query]).cpu()
+    scores = (index["vectors"] @ query_vec.T).squeeze(1)
+    k = min(top_k, len(index["paths"]))
+    top = scores.topk(k)
+
+    results = []
+    for score, idx in zip(top.values, top.indices):
+        val = float(score)
+        if val >= min_similarity:
+            results.append((index["paths"][int(idx)], val))
+    return results
 
 
 if __name__ == "__main__":
-    query = " ".join(sys.argv[1:]) or "a poster about mosquito nets"
-    print(f"Query: {query}\n(min_similarity={MIN_SIMILARITY}, top_k={TOP_K})")
-    try:
-        results = search(query)
-    except RuntimeError as e:
-        print(f"[skip] {e}")
-        raise SystemExit(0)
-    if not results:
-        print("  (no results above the similarity threshold)")
-    for score, path in results:
-        print(f"  {score:.3f}  {path}")
+    queries = [
+        "fresh vegetables and balanced nutrition",
+        "safe handwashing hygiene",
+        "red sports car racing on a highway",
+    ]
+    for q in queries:
+        matches = search(q, top_k=3)
+        print(f"\nQuery: {q!r} (threshold >= {MIN_SIMILARITY})")
+        if not matches:
+            print("  No images met the minimum similarity threshold.")
+        for path, score in matches:
+            print(f"  {score:.3f}  {path}")

@@ -1,8 +1,12 @@
 venv/
+.venv/
 .env
 __pycache__/
 *.pyc
+.freebuff/
+.vscode/
 *.log
 image_index.pkl
 knowledge.json
+embedding_cache.npz
 *.csv

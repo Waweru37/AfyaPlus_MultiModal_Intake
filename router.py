@@ -1,31 +1,27 @@
-# router.py - one function that dispatches an uploaded file to the right pipeline.
+"""Unified input router dispatching uploaded images vs audio files."""
+import json
 import os
+from caption_image import caption_image
+from transcribe_audio import transcribe_and_extract
 
-IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp"}
-AUDIO_EXTENSIONS = {".mp3", ".wav", ".m4a", ".ogg"}
+IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif"}
+AUDIO_EXTENSIONS = {".mp3", ".wav", ".m4a", ".ogg", ".flac", ".webm", ".aac"}
 
 
 def process_input(file_path: str) -> str:
+    """Route an image to safe vision captioning or audio to local Whisper + JSON extraction."""
     ext = os.path.splitext(file_path)[1].lower()
     if ext in IMAGE_EXTENSIONS:
-        try:
-            from caption_image import caption_image
-            return "[Image Caption]\n\n" + caption_image(file_path)
-        except Exception as e:
-            return f"[Image Caption unavailable] {type(e).__name__}: {e}"
+        return "[Image Caption]\n\n" + caption_image(file_path)
+
     if ext in AUDIO_EXTENSIONS:
-        try:
-            from transcribe_audio import transcribe
-            transcript = transcribe(file_path)
-            return f"[Audio Transcript - detected language: {transcript.language}]\n\n{transcript.text}"
-        except Exception as e:
-            return f"[Audio Transcript unavailable] {type(e).__name__}: {e}"
+        result = transcribe_and_extract(file_path)
+        extracted_pretty = json.dumps(result["extracted"], indent=2, ensure_ascii=False)
+        return (
+            f"[Audio Transcript - detected language: {result['language']}]\n"
+            f"{result['transcript']}\n\n"
+            f"[Structured Intake JSON]\n{extracted_pretty}\n\n"
+            f"{result['disclaimer']}"
+        )
+
     return f"Unsupported file type: {ext}. Upload an image (.jpg/.png) or audio (.mp3/.wav)."
-
-
-if __name__ == "__main__":
-    import sys
-    if len(sys.argv) < 2:
-        print("Usage: python router.py <file-path>")
-        raise SystemExit(0)
-    print(process_input(sys.argv[1]))

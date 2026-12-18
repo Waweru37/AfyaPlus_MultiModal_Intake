@@ -1,54 +1,63 @@
-# multimodal_rag.py - ask questions across all ingested text.
-# Embeddings are local (bag-of-words cosine), so retrieval costs nothing per question.
+"""Multimodal RAG extension: local Sentence Transformers embeddings + DeepSeek/OpenRouter QA."""
+import json
 import os
-import sys
-from llm import chat_text
+import numpy as np
+from sentence_transformers import SentenceTransformer
+from shared.clients import get_text_client
 
-RAG_SYSTEM = (
-    "Answer ONLY from the provided context records. Cite each source in square brackets. "
-    "If the context does not contain the answer, say so plainly. Never diagnose."
-)
-
-
-def build_retriever():
-    """Collect all text records: captions in knowledge.json."""
-    import json
-    records = []
-    if os.path.exists("knowledge.json"):
-        with open("knowledge.json", encoding="utf-8") as f:
-            records = json.load(f)
-    return records
+KNOWLEDGE_PATH = "knowledge.json"
+CACHE_PATH = "embedding_cache.npz"
+EMBEDDING_MODEL = "sentence-transformers/all-MiniLM-L6-v2"
 
 
-def _tokens(text):
-    return [t.strip(".,;:!?()[]").lower() for t in text.split() if t.strip()]
+def embed(texts: list[str]) -> np.ndarray:
+    model = SentenceTransformer(EMBEDDING_MODEL)
+    return np.asarray(model.encode(texts, normalize_embeddings=True))
 
 
-def retrieve(question, records, k=3):
-    if not records:
-        return []
-    q_tokens = set(_tokens(question))
-    scored = []
-    for r in records:
-        r_tokens = set(_tokens(r.get("text", "")))
-        overlap = len(q_tokens & r_tokens)
-        scored.append((overlap, r))
-    scored.sort(key=lambda x: -x[0])
-    return [r for score, r in scored[:k] if score > 0]
+def build_knowledge_base(records: list[dict]) -> None:
+    with open(KNOWLEDGE_PATH, "w", encoding="utf-8") as f:
+        json.dump(records, f, indent=2, ensure_ascii=False)
+    vectors = embed([r["text"] for r in records])
+    np.savez(CACHE_PATH, doc_vectors=vectors, knowledge_mtime=os.path.getmtime(KNOWLEDGE_PATH))
 
 
-def answer(question: str) -> str:
-    records = build_retriever()
-    if not records:
-        return ("No records yet. Add some records to knowledge.json, e.g. "
-                "run router.py on files and append their output.")
-    retrieved = retrieve(question, records)
-    if not retrieved:
-        return "The context does not contain the answer to that question."
-    context = "\n".join(f"[{r.get('source', 'record')}] {r.get('text', '')}" for r in retrieved)
-    return chat_text(RAG_SYSTEM, f"Context:\n{context}\n\nQuestion: {question}")
+def load_docs_and_vectors():
+    if not os.path.exists(KNOWLEDGE_PATH):
+        raise FileNotFoundError("knowledge.json not found. Build knowledge records first.")
+    with open(KNOWLEDGE_PATH, encoding="utf-8") as f:
+        docs = json.load(f)
+    mtime = os.path.getmtime(KNOWLEDGE_PATH)
+    if os.path.exists(CACHE_PATH):
+        cache = np.load(CACHE_PATH)
+        if float(cache["knowledge_mtime"]) == mtime:
+            return docs, cache["doc_vectors"]
+    vectors = embed([d["text"] for d in docs])
+    np.savez(CACHE_PATH, doc_vectors=vectors, knowledge_mtime=mtime)
+    return docs, vectors
 
 
-if __name__ == "__main__":
-    question = " ".join(sys.argv[1:]) or "What did the health worker report?"
-    print(answer(question))
+def ask(question: str, top_k: int = 4) -> str:
+    docs, doc_vectors = load_docs_and_vectors()
+    query_vec = embed([question])[0]
+    scores = doc_vectors @ query_vec
+    top_indices = np.argsort(scores)[::-1][:top_k]
+    context = "\n\n".join(f"[{docs[i]['source']}] {docs[i]['text']}" for i in top_indices)
+
+    client, model_name, _ = get_text_client()
+    response = client.chat.completions.create(
+        model=model_name,
+        messages=[
+            {
+                "role": "system",
+                "content": (
+                    "Answer using ONLY the provided context. Cite the [source] of every fact. "
+                    "If the context does not contain the answer, say so. Never diagnose."
+                ),
+            },
+            {"role": "user", "content": f"Context:\n{context}\n\nQuestion: {question}"},
+        ],
+        temperature=0.2,
+        max_tokens=300,
+    )
+    return response.choices[0].message.content

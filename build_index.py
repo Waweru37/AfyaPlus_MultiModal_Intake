@@ -1,33 +1,40 @@
-# build_index.py - build image_index.pkl from any folder of images using CLIP.
-# Usage: python build_index.py [folder]   (default: images/)
+"""Build the local OpenCLIP vector index over all domain images in images/."""
 import os
-import sys
 import pickle
-import numpy as np
-from clip_utils import encode_image, list_images
+import torch
+from clip_utils import embed_image
 
-INDEX_FILE = "image_index.pkl"
+IMAGE_DIR = "images"
+INDEX_PATH = "image_index.pkl"
+IMAGE_EXTENSIONS = (".jpg", ".jpeg", ".png", ".webp")
 
 
-def main(folder: str = "images"):
-    images = list_images(folder)
-    if not images:
-        print(f"No images found in '{folder}/'. Add some .jpg/.png files or pass a folder.")
-        return
+def build_index(image_dir: str = IMAGE_DIR, index_path: str = INDEX_PATH) -> int:
+    """Encode every image in image_dir and save normalised CLIP vectors to index_path."""
+    if not os.path.isdir(image_dir):
+        raise SystemExit(f"Directory '{image_dir}/' not found.")
 
-    try:
-        vectors = []
-        for path in images:
-            print(f"  encoding {path}")
-            vectors.append(encode_image(path))
-    except RuntimeError as e:
-        print(f"[skip] {e}")
-        return
+    paths, vectors = [], []
+    for name in sorted(os.listdir(image_dir)):
+        if not name.lower().endswith(IMAGE_EXTENSIONS):
+            continue
+        path = os.path.join(image_dir, name)
+        try:
+            vectors.append(embed_image(path).cpu())
+            paths.append(path)
+            print(f"Indexed: {path}")
+        except Exception as exc:
+            print(f"Skipped {path}: {exc}")
 
-    with open(INDEX_FILE, "wb") as f:
-        pickle.dump({"paths": images, "vectors": np.array(vectors)}, f)
-    print(f"Indexed {len(images)} images from '{folder}/' -> {INDEX_FILE}")
+    if not vectors:
+        raise SystemExit(f"No readable images found in '{image_dir}/'.")
+
+    with open(index_path, "wb") as f:
+        pickle.dump({"paths": paths, "vectors": torch.cat(vectors, dim=0)}, f)
+
+    print(f"\nSaved {len(paths)} image vectors to {index_path}")
+    return len(paths)
 
 
 if __name__ == "__main__":
-    main(sys.argv[1] if len(sys.argv) > 1 else "images")
+    build_index()

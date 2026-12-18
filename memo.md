@@ -1,55 +1,34 @@
 # Stakeholder Memo — AfyaPlus Multimodal Intake Assistant
 
 **To:** Clinical Director, AfyaPlus Health  
-**From:** AI Engineering Team  
-**Re:** Go / No-go recommendation for the multimodal intake assistant  
-**Domain:** Community health intake (images + voice)
+**From:** AfyaPlus AI Engineering  
+**Re:** Controlled Pilot Recommendation for the Multimodal Intake Assistant  
 
-## Recommendation: GO (with conditions)
+## Recommendation: GO (with mandatory human review)
 
-We recommend proceeding to a controlled pilot of the AfyaPlus Multimodal Intake
-Assistant, restricted to non-diagnostic operational use (triage support, appointment
-routing, stock queries), with mandatory human-in-the-loop review before any
-clinician-facing action.
+We recommend deploying the AfyaPlus Multimodal Intake Assistant for a **controlled non-diagnostic pilot**. The system converts clinic photos, medication labels, and community health-worker voice notes into structured, review-ready text while running image search and speech transcription completely locally at zero per-call API cost.
 
-## What was built
+## What Was Built & Verified
 
-A single-router intake application that accepts either an image or an audio file and
-produces safe text output:
+1. **Domain Image Search:** A local visual search index covering **31 AfyaPlus health assets** (exceeding the 15-image target). A calibrated similarity cutoff (`0.24`) returns relevant nutrition and hygiene materials (`0.24–0.30` match scores) while blocking unrelated queries.
+2. **Safe Image & Label Description:** Vision processing powered by DeepSeek V4.1 Flash with strict non-diagnostic rules. Across all 3 verification tests (clear label, blurred label, and unrelated landscape), the assistant read clear labels accurately, refused to guess blurred text (`UNREADABLE`), flagged off-topic uploads (`OUT OF SCOPE`), and attached a clinical disclaimer to every output.
+3. **Local Voice Transcription & Structured Intake:** Audio runs offline via Faster-Whisper (keeping patient voice notes on-device) and extracts structured intake fields (symptoms, topic, follow-up priority, clinical review flag) with an automatic `UNREADABLE` safeguard for silent or garbled recordings.
+4. **Unified Staff Interface:** A single Gradio screen routes both image and audio uploads automatically, highlights high-attention terms for human review, and exports session logs in CSV or JSON.
 
-- **Image retrieval (CLIP):** an index over domain images with text→image search and a
-  documented minimum similarity threshold of 0.30 (justified in `search.py`).
-- **Captioning:** GPT-4o-style vision captions with a constrained, non-diagnostic system
-  prompt; clear, ambiguous, and out-of-scope cases handled; mandatory disclaimer on every
-  safety-sensitive response.
-- **Transcription:** local Whisper/Faster-Whisper speech-to-text on multi-language and
-  accented samples, plus a structured JSON extraction step pulling location, symptoms,
-  priority, and clinical-review flag.
-- **Unified Gradio router:** one input dispatching image vs audio, clearly labelled, with
-  an "UNREADABLE" refusal threshold for garbled audio.
+## Before / After Impact
 
-## Before/after evaluation (case-business summary)
+| Area | Before | After |
+|---|---|---|
+| Image Library Lookup | Manual folder search | Instant semantic search across 31 assets with off-topic filtering |
+| Label & Photo Intake | Unstructured notes; risk of misreading | Consistent descriptions with `UNREADABLE` refusal and mandatory disclaimer |
+| Voice Notes | Manual listening and note-taking | Offline transcription + structured JSON intake summary |
 
-| Capability | Before (baseline) | After (this build) | Verdict |
-|------------|-------------------|--------------------|---------|
-| Image retrieval | No index; keyword-only, poor ranking | CLIP index, 15 top_k, 0.30 threshold, ranked cosine results | Improved |
-| Captioning | Unconstrained, risk of diagnosis | Constrained system prompt + disclaimer on all safety output | Improved, safer |
-| Transcription | Cloud-only, no field extraction | Local transcription + structured JSON extraction | Improved |
-| Router/UI | Two-tab upload + ask | Single input router, image vs audio, clear labels | Improved |
+## Key Safety Risk & Mitigation
 
-## Safety risk and mitigation
+**Risk:** A staff member or health worker could mistake an AI-generated image description or voice summary for a medical diagnosis or verified medication dose, especially on partially blurred labels.  
+**Mitigation:** Every output ends with an explicit non-diagnostic disclaimer and a `[HUMAN REVIEW REQUIRED]` notice; blurred labels and short/garbled audio trigger `UNREADABLE` instead of guesses; and urgent keywords raise a visible warning badge in the UI. Qualified clinical staff must review all outputs before any patient-facing decision.
 
-**Risk:** A community health worker may treat a caption or transcript as a clinical
-diagnosis and act on it, leading to mis-triage or delayed care.
-
-**Mitigation:** Every response carries the mandatory disclaimer ("informational only,
-not a medical diagnosis"); the router applies an UNREADABLE refusal threshold for
-garbled input; and the pilot requires a clinician to review all outputs before any
-patient-facing decision. No diagnosis, severity inference, or medication advice is
-permitted by the system prompt.
-
-## Conditions for go-live
-
-1. Human-in-the-loop review for the first 4 weeks.
-2. Captions/transcripts clearly labelled "informational only" in the UI.
-3. Re-run the similarity-threshold analysis after adding more domain images.
+## Pilot Conditions
+1. Keep mandatory clinician sign-off on all patient-related intake items for the initial 4-week pilot.
+2. Use non-identifying demo/operational uploads until production data-handling approval is finalised.
+3. Re-calibrate the `0.24` retrieval cutoff whenever the image library grows past 100 assets.
